@@ -88,6 +88,7 @@ actiflow/
 │   ├── 06_ablation.ipynb                 apport de chaque amélioration
 │   ├── 06b_ablation_pretraitement.ipynb  prétraitement CLAHE / gaussien / médian, choisi par CV
 │   └── 07_demo.ipynb                     vidéo annotée + démo webcam
+├── app/                          démo temps réel ActiFlow Live (Flask + interface web, voir README_LIVE.md)
 ├── archive/                      notebook unique d'origine et version baseline
 ├── docs/images/                  figures du README
 ├── data/                         (non versionné) zips, vidéos, cache des features
@@ -95,7 +96,8 @@ actiflow/
 ├── outputs/                      (non versionné) figures et vidéos générées
 ├── requirements.txt
 ├── pyproject.toml
-└── setup_env.ps1                 création de l'environnement sous Windows
+├── setup_env.ps1                 création de l'environnement sous Windows
+└── start_live.bat                lance la démo temps réel (double-clic)
 ```
 
 ---
@@ -151,6 +153,39 @@ Exécute les notebooks **dans l'ordre**. Chacun lit sur disque ce que le précé
 `03a` utilise le modèle entraîné : à la toute première exécution, lance-le après `04`.
 
 **Démo webcam** : dans `07_demo.ipynb`, mets `RUN_WEBCAM = True` (touche **q** pour quitter). Pour de bons résultats, place la caméra fixe devant un fond simple, avec tout le corps visible. L'image affichée est retournée (effet miroir), mais le modèle reçoit la frame non retournée.
+
+---
+
+## Démo temps réel
+
+**ActiFlow Live** est une interface web, sous forme de terminal sur fond pastel, qui affiche en direct :
+- la caméra, avec la boîte de suivi ;
+- l'action reconnue et sa confiance ;
+- les probabilités des 6 classes ;
+- le flux optique ;
+- le radar HOF ;
+- la fenêtre temporelle ;
+- une frise des 60 dernières secondes et un journal.
+
+Double-clic sur `start_live.bat`, ou :
+
+```powershell
+.venv\Scripts\python app\actiflow_live.py                 # webcam, ouvre http://127.0.0.1:8765
+.venv\Scripts\python app\actiflow_live.py --video data\raw\boxing\person02_boxing_d1_uncomp.avi
+```
+
+Dans l'interface, les boutons **webcam** et **vidéo** changent de source sans relancer, et on peut aussi glisser-déposer
+une vidéo sur la page.
+
+Raccourcis : **W** webcam, **V** vidéo, **M** miroir, **P** pause, **R** reset, **F** plein écran.
+
+Le modèle est appelé exactement comme dans `07_demo` (`app/adapter.py`). `app/test_parity.py` vérifie sur 3 vidéos
+de test que les probabilités sont identiques frame par frame.
+
+La barre **« ❯ apprendre »** permet d'enregistrer tes propres exemples depuis la webcam, puis de réentraîner le modèle
+(`app/retrain.py`). Le nouveau modèle n'est adopté que s'il reconnaît mieux tes exemples sans dégrader KTH.
+
+Détails dans [README_LIVE.md](README_LIVE.md).
 
 ---
 

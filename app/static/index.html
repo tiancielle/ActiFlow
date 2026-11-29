@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ActiFlow Live</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%231e1726'/><text x='7' y='23' font-size='18' font-family='monospace' fill='%23c4a7f5'>❯</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="bg" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+
+<main class="grid">
+  <!-- 1. caméra -->
+  <section class="term a-cam">
+    <header class="bar"><span class="dots"><i></i><i></i><i></i></span>
+      <span class="title">~/actiflow/camera</span><span class="meta" id="cam-meta">—</span>
+      <span class="src">
+        <button class="btn" id="btn-cam" title="ouvrir la webcam">◉ webcam</button><select id="cam-idx" title="index de la caméra">
+          <option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
+        <button class="btn" id="btn-video" title="importer une vidéo (ou glisser-déposer)">⇪ vidéo</button>
+        <input type="file" id="file" accept="video/*,.avi,.mkv" hidden>
+      </span></header>
+    <div class="body cam-body">
+      <div class="stage" id="stage">
+        <img id="video" data-src="/video.mjpg" alt="flux vidéo">
+        <div class="box" id="box" hidden><span class="tag" id="box-tag"></span></div>
+        <div class="cam-label" id="cam-label"></div>
+        <div class="rec-pill" id="rec-pill" hidden></div>
+        <div class="rec-count" id="rec-count" hidden></div>
+        <div class="nosignal" id="nosignal"><span class="prompt">❯</span> <span id="nosignal-txt">waiting for signal</span><span class="cursor"></span></div>
+      </div>
+      <div class="learn" id="learn">
+        <span class="prompt">❯</span><span class="muted">apprendre</span>
+        <select id="rec-action" title="action à enregistrer"></select>
+        <button class="btn rec" id="btn-rec" title="compte à rebours de 3 s puis enregistrement de 5 s">● rec 5 s</button>
+        <button class="btn" id="btn-undo" title="supprimer le dernier exemple enregistré">↶</button>
+        <span class="muted small" id="learn-count">0 ex.</span>
+        <button class="btn" id="btn-retrain" title="réentraîner le modèle avec KTH + tes exemples">⟳ réentraîner</button>
+      </div>
+      <div class="drop" id="drop" hidden><div><span class="prompt">❯</span> déposez la vidéo ici</div><small>avi · mp4 · mov · mkv · webm</small></div>
+    </div>
+  </section>
+
+  <!-- 2. prédiction -->
+  <section class="term a-pred">
+    <header class="bar"><span class="dots"><i></i><i></i><i></i></span>
+      <span class="title">~/actiflow/prediction</span><span class="meta" id="pred-meta">svm · lissage 8</span></header>
+    <div class="body pred-body">
+      <div class="ring">
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <defs><linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" id="ring-s0" stop-color="#c4a7f5"/><stop offset="1" id="ring-s1" stop-color="#f7a8c8"/>
+          </linearGradient></defs>
+          <circle class="ring-bg" cx="60" cy="60" r="50"/>
+          <circle class="ring-fg" id="ring-fg" cx="60" cy="60" r="50"/>
+        </svg>
+        <div class="ring-text"><span id="conf">0</span><small>%</small></div>
+      </div>
+      <div class="pred-text">
+        <div class="line muted"><span class="prompt">❯</span> predict --live</div>
+        <div class="act-en" id="act-en">…</div>
+        <div class="act-fr" id="act-fr">&nbsp;</div>
+        <div class="status" id="status"></div>
+      </div>
+      <div class="demo-banner" id="demo-banner" hidden>DEMO · modèle non chargé, prédictions simulées</div>
+    </div>
+  </section>
+
+  <!-- 3. probabilités -->
+  <section class="term a-probs">
+    <header class="bar"><span class="dots"><i></i><i></i><i></i></span>
+      <span class="title">~/actiflow/probabilities</span><span class="meta">6 classes</span></header>
+    <div class="body"><ul class="probs" id="probs"></ul></div>
+  </section>
+
+  <!-- 4. flux optique -->
+  <section class="term a-flow">
+    <header class="bar"><span class="dots"><i></i><i></i><i></i></span>
+      <span class="title">~/actiflow/optical-flow</span><span class="meta">farnebäck · 160×120</span></header>
+    <div class="body flow-body">
+      <div class="flow-img"><img id="flow" data-src="/flow.mjpg" alt="flux optique"></div>
+      <div class="flow-side">
+        <canvas id="wheel" width="160" height="160"></canvas>
+        <dl class="kv">
+          <dt>moving</dt><dd id="kv-moving">—</dd>
+          <dt>v̄x</dt><dd id="kv-vx">—</dd>
+          <dt>v̄y</dt><dd id="kv-vy">—</dd>
+          <dt>|v|</dt><dd id="kv-mag">—</dd>
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. signature HOF -->
+  <section class="term a-sig">
+    <header class="bar"><span class="dots"><i></i><i></i><i></i></span>
+      <span class="title">~/actiflow/signature</span><span class="meta">hof · 8 directions</span></header>
+    <div class="body sig-body">
+      <svg id="radar" viewBox="-130 -118 260 236" aria-label="radar HOF"></svg>
+      <div class="sig-side">
+        <div class="line muted"><span class="prompt">❯</span> dominant</div>
+        <div class="dom" id="dom">—</div>
+        <div class="line muted small" id="dom-share">&nbsp;</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. fenêtre temporelle -->
+  <section class="term a-win">
+    <header class="bar"><span class="dots"><i></i><i></i><i></i></span>
+      <span class="title">~/actiflow/window</span><span class="meta" id="win-meta">0 / 20</span></header>
+    <div class="body win-body">
+      <div class="cells" id="cells"></div>
+      <div class="line muted small"><span class="prompt">❯</span> énergie du mouvement <span id="energy-val"></span></div>
+      <canvas id="energy"></canvas>
+    </div>
+  </section>
+
+  <!-- 7. frise -->
+  <section class="term a-time">
+    <header class="bar"><span class="dots"><i></i><i></i><i></i></span>
+      <span class="title">~/actiflow/timeline</span><span class="meta">60 dernières secondes</span></header>
+    <div class="body time-body">
+      <canvas id="timeline"></canvas>
+      <ul class="legend" id="legend"></ul>
+    </div>
+  </section>
+
+  <!-- 8. journal -->
+  <section class="term a-logs">
+    <header class="bar"><span class="dots"><i></i><i></i><i></i></span>
+      <span class="title">~/actiflow/logs</span><span class="meta" id="logs-meta">tail -f</span></header>
+    <div class="body logs-body"><div class="logs" id="logs"></div></div>
+  </section>
+</main>
+
+<!-- 9. barre d'état -->
+<footer class="statusbar">
+  <span class="sb"><b>fps</b> <span id="sb-fps">0</span></span>
+  <span class="sb" title="images transmises au modèle par seconde (cible : 25)"><b>modèle</b> <span id="sb-fpsm">0</span></span>
+  <span class="sb"><b>latence</b> <span id="sb-lat">0</span> ms</span>
+  <span class="sb"><b>images</b> <span id="sb-frames">0</span></span>
+  <span class="sb"><b>cv</b> 0.872</span>
+  <span class="sb"><b>test</b> 88,9 %</span>
+  <span class="sb mode" id="sb-mode">MODEL</span>
+  <span class="sb keys">W webcam · V vidéo · M miroir · P pause · R reset · F plein écran</span>
+  <span class="sb spacer"></span>
+  <span class="sb credit">NASRI Hiba · SABIR Malak — EMSI 2026-2027</span>
+</footer>
+
+<div class="boot" id="boot"><div class="boot-win term">
+  <header class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">~/actiflow</span></header>
+  <pre class="boot-text" id="boot-text"></pre>
+</div></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
