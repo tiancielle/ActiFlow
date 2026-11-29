@@ -1,0 +1,17 @@
+# Environnement
+.venv/
+__pycache__/
+*.egg-info/
+.ipynb_checkpoints/
+
+# Données et résultats générés (trop lourds / régénérables)
+data/
+models/
+outputs/
+
+# Système / éditeurs
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
