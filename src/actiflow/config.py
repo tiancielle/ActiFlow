@@ -65,6 +65,11 @@ MIN_VALID_RATIO = 0.5     # un clip doit contenir >= 50 % de frames avec mouveme
 USE_SPEED_CADENCE = True  # amélioration 1 : vitesse normalisée par la taille + cadence des pas (FFT)
 USE_REGION_ENERGY = True  # amélioration 2 : répartition de la magnitude par quadrant + bande haute
 
+# --- Prétraitement d'intensité appliqué après le passage en gris 160x120 (notebook 06b) ---
+# "none" (comportement d'origine), "clahe", "gaussian3", "median3", "clahe+gaussian3".
+# Chaque variante a son propre cache de descripteurs (data/features/frame_descriptors_<variante>.npz).
+PREPROC = "none"
+
 # --- Amélioration 3 : configurations de clips comparées par validation croisée ---
 CLIP_CONFIGS = {
     "référence (20 flux, ≥ 50 %)":    dict(CLIP_LEN=20, CLIP_STRIDE=10, MIN_VALID_RATIO=0.5),
@@ -81,7 +86,8 @@ N_JOBS = max(1, (os.cpu_count() or 2) - 1)   # cœurs utilisés pour l'extractio
 
 # Paramètres enregistrés avec le modèle (nécessaires pour recalculer les mêmes caractéristiques)
 SAVED_PARAMS = ["FRAME_SIZE", "FRAME_STEP", "FARNEBACK", "MAG_THRESH", "MIN_MOVING_PIXELS", "N_BINS",
-                "CLIP_LEN", "CLIP_STRIDE", "MIN_VALID_RATIO", "USE_SPEED_CADENCE", "USE_REGION_ENERGY"]
+                "CLIP_LEN", "CLIP_STRIDE", "MIN_VALID_RATIO", "USE_SPEED_CADENCE", "USE_REGION_ENERGY",
+                "PREPROC"]
 
 
 def current_params():

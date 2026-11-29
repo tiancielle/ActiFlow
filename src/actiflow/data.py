@@ -9,6 +9,7 @@ import pandas as pd
 from tqdm.auto import tqdm
 
 from . import config as C
+from .preprocessing import apply_preproc
 
 
 # --- Téléchargement et organisation -------------------------------------------------
@@ -111,10 +112,12 @@ def read_frame(path, idx):
 # --- Phase 1 : prétraitement ---------------------------------------------------------
 
 def preprocess(frame):
-    # Phase 1 : BGR -> niveaux de gris -> taille fixe
+    # Phase 1 : BGR -> niveaux de gris -> taille fixe -> prétraitement d'intensité optionnel (config.PREPROC)
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
     if (gray.shape[1], gray.shape[0]) != C.FRAME_SIZE:
         gray = cv2.resize(gray, C.FRAME_SIZE, interpolation=cv2.INTER_AREA)
+    if C.PREPROC != "none":
+        gray = apply_preproc(gray, C.PREPROC)
     return gray
 
 

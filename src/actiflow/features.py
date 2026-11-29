@@ -177,25 +177,39 @@ def make_clips(D, V, CX, clip_len=None, stride=None, min_valid=None):
 
 # --- 4.4 Extraction sur tout le dataset (avec cache) ---------------------------------------
 
-CACHE = C.FEAT_DIR / "frame_descriptors.npz"
+CACHE = C.FEAT_DIR / "frame_descriptors.npz"     # cache de la variante PREPROC = "none"
+
+
+def cache_path():
+    # Un fichier de cache par variante de prétraitement ; "none" garde le nom d'origine
+    if C.PREPROC == "none":
+        return CACHE
+    return C.FEAT_DIR / f"frame_descriptors_{C.PREPROC.replace('+', '_')}.npz"
 
 
 def cache_key():
     # "desc" identifie la version du descripteur de frame (v2 = 58 valeurs, amélioration 2) : si on le modifie,
     # le cache est invalidé et le flux optique est recalculé automatiquement.
-    return json.dumps(dict(size=C.FRAME_SIZE, step=C.FRAME_STEP, fb=C.FARNEBACK, thr=C.MAG_THRESH,
-                           minpix=C.MIN_MOVING_PIXELS, bins=C.N_BINS, desc="v2_region_energy"), sort_keys=True)
+    # La variante de prétraitement n'est ajoutée que si elle diffère de "none", pour que le cache d'origine reste valide.
+    key = dict(size=C.FRAME_SIZE, step=C.FRAME_STEP, fb=C.FARNEBACK, thr=C.MAG_THRESH,
+               minpix=C.MIN_MOVING_PIXELS, bins=C.N_BINS, desc="v2_region_energy")
+    if C.PREPROC != "none":
+        key["preproc"] = C.PREPROC
+    return json.dumps(key, sort_keys=True)
 
 
-def extract_one(path):
+def extract_one(path, preproc="none"):
+    # Exécuté dans un processus parallèle : la variante est passée explicitement, car les processus
+    # de joblib ne voient pas les modifications de config faites dans le notebook
+    C.PREPROC = preproc
     return video_descriptors(read_video(path))
 
 
 def load_or_extract(meta):
     # Descripteurs frame par frame de toutes les vidéos : relus depuis le cache ou calculés en parallèle
-    key = cache_key()
-    if CACHE.exists():
-        z = np.load(CACHE, allow_pickle=True)
+    key, cache = cache_key(), cache_path()
+    if cache.exists():
+        z = np.load(cache, allow_pickle=True)
         if str(z["key"]) == key and set(meta.video_id) <= set(z["ids"]):
             print("descripteurs rechargés depuis le cache")
             idx = {v: i for i, v in enumerate(z["ids"])}
@@ -203,19 +217,19 @@ def load_or_extract(meta):
     C.ensure_dirs()
     t0 = time.time()
     res = Parallel(n_jobs=C.N_JOBS, backend="loky")(
-        delayed(extract_one)(p) for p in tqdm(meta.path, desc="flux optique"))
+        delayed(extract_one)(p, C.PREPROC) for p in tqdm(meta.path, desc=f"flux optique ({C.PREPROC})"))
     print(f"extraction terminée en {time.time() - t0:.0f} s")
     ids = meta.video_id.to_numpy()
     obj = lambda k: np.array([r[k] for r in res] + [None], dtype=object)[:-1]
-    np.savez(CACHE, key=key, ids=ids, D=obj(0), V=obj(1), CX=obj(2))
+    np.savez(cache, key=key, ids=ids, D=obj(0), V=obj(1), CX=obj(2))
     return {v: r for v, r in zip(ids, res)}
 
 
 def load_frame_descriptors(meta):
     # Lecture seule du cache (notebooks 04 et suivants) : erreur explicite s'il manque
-    key = cache_key()
-    if not CACHE.exists() or str(np.load(CACHE, allow_pickle=True)["key"]) != key:
-        raise FileNotFoundError(f"cache {CACHE} absent ou obsolète : exécute d'abord "
+    key, cache = cache_key(), cache_path()
+    if not cache.exists() or str(np.load(cache, allow_pickle=True)["key"]) != key:
+        raise FileNotFoundError(f"cache {C.rel(cache)} absent ou obsolète : exécute d'abord "
                                 "notebooks/03_pretraitement_features.ipynb")
     return load_or_extract(meta)
 

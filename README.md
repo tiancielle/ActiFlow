@@ -74,14 +74,19 @@ actiflow/
 │   ├── config.py                 chemins et paramètres
 │   ├── data.py                   téléchargement, organisation, métadonnées, lecture et prétraitement des vidéos
 │   ├── features.py               flux optique, descripteurs, clips, cache
+│   ├── preprocessing.py          variantes de prétraitement avant le flux optique (config.PREPROC)
 │   └── recognizer.py             modèles (RF / SVM), évaluation, reconnaissance en flux continu + affichage
 ├── notebooks/
 │   ├── 01_dataset.ipynb                  téléchargement et organisation → data/metadata.csv
 │   ├── 02_exploration.ipynb              statistiques et visualisation du dataset
+│   ├── 02b_acquisition_representation.ipynb   acquisition, compression, quantification, Nyquist, projection
 │   ├── 03_pretraitement_features.ipynb   phases 1 et 2 → cache des descripteurs
+│   ├── 03a_contraste_histogrammes.ipynb  histogrammes, égalisation, gamma, CLAHE, interpolation, géométrie
+│   ├── 03b_debruitage_filtrage.ipynb     bruit de KTH, filtres, MSE/PSNR/SSIM, Wiener
 │   ├── 04_apprentissage.ipynb            phase 3 : Random Forest vs SVM → models/
 │   ├── 05_evaluation.ipynb               phase 4 : scores, matrices de confusion
 │   ├── 06_ablation.ipynb                 apport de chaque amélioration
+│   ├── 06b_ablation_pretraitement.ipynb  prétraitement CLAHE / gaussien / médian, choisi par CV
 │   └── 07_demo.ipynb                     vidéo annotée + démo webcam
 ├── archive/                      notebook unique d'origine et version baseline
 ├── docs/images/                  figures du README
@@ -127,19 +132,25 @@ jupyter lab
 
 ## Utilisation
 
-Exécute les notebooks **dans l'ordre**. Chacun lit sur disque ce que le précédent a produit, donc un notebook déjà exécuté n'a pas besoin d'être relancé.
+Exécute les notebooks **dans l'ordre**. Chacun lit sur disque ce que le précédent a produit, donc un notebook déjà exécuté n'a pas besoin d'être relancé. Les notebooks `02b`, `03a` et `03b` illustrent les notions de traitement d'image utilisées par le pipeline ; ils ne produisent que des figures et peuvent être sautés sans casser le pipeline.
 
 | Notebook | Durée indicative | Produit |
 |---|---|---|
 | `01_dataset` | téléchargement ≈ 1 Go | `data/raw/<action>/*.avi`, `data/metadata.csv` |
 | `02_exploration` | < 1 min | figures |
+| `02b_acquisition_representation` | ≈ 1–3 min | figures (calcule le cache de `03` s'il manque) |
 | `03_pretraitement_features` | ≈ 2–15 min la 1ʳᵉ fois (cache ensuite) | `data/features/` |
+| `03a_contraste_histogrammes` | ≈ 1–2 min | figures (utilise le modèle de `04` pour le test du miroir) |
+| `03b_debruitage_filtrage` | ≈ 1–2 min | figures |
 | `04_apprentissage` | ≈ 6–15 min (3 fenêtres comparées par CV) | `models/action_model.joblib` |
 | `05_evaluation` | < 1 min | `outputs/confusion_matrix.png` |
 | `06_ablation` | quelques minutes | `outputs/ablation.png` |
+| `06b_ablation_pretraitement` | ≈ 30 min la 1ʳᵉ fois (flux recalculé pour 4 variantes) | `data/features/frame_descriptors_<variante>.npz`, `outputs/ablation_pretraitement.*` |
 | `07_demo` | — | `outputs/demo_*.mp4`, fenêtre webcam |
 
-**Démo webcam** : dans `07_demo.ipynb`, mets `RUN_WEBCAM = True` (touche **q** pour quitter). Pour de bons résultats, place la caméra fixe devant un fond simple, avec tout le corps visible.
+`03a` utilise le modèle entraîné : à la toute première exécution, lance-le après `04`.
+
+**Démo webcam** : dans `07_demo.ipynb`, mets `RUN_WEBCAM = True` (touche **q** pour quitter). Pour de bons résultats, place la caméra fixe devant un fond simple, avec tout le corps visible. L'image affichée est retournée (effet miroir), mais le modèle reçoit la frame non retournée.
 
 ---
 
@@ -157,6 +168,53 @@ Exécute les notebooks **dans l'ordre**. Chacun lit sur disque ce que le précé
 - **Amélioration 3** : la validation croisée a conservé la configuration d'origine (20 flux, ≥ 50 % de frames en mouvement). Les clips plus courts doublent les exemples de running, mais chacun porte moins d'information.
 
 Toutes les configurations ont été choisies **par validation croisée uniquement**. L'ensemble de test n'a servi qu'à l'évaluation finale.
+
+### Prétraitement d'intensité (`06b_ablation_pretraitement`)
+
+Même SVM, mêmes hyperparamètres et même fenêtre de clips ; seule change la transformation appliquée à chaque frame avant le flux optique (`config.PREPROC`). Règle fixée à l'avance : adopter une variante seulement si elle gagne au moins 0,5 point en validation croisée.
+
+| Variante | CV | Écart | Plis gagnés |
+|---|---|---|---|
+| `none` (retenue) | 0,872 | — | — |
+| `gaussian3` (noyau gaussien 3×3) | 0,877 | +0,499 point | 3 / 5 |
+| `median3` | 0,841 | −3,1 points | 1 / 5 |
+| `clahe+gaussian3` | 0,843 | −2,9 points | 1 / 5 |
+| `clahe` | 0,835 | −3,7 points | 1 / 5 |
+
+Aucune variante n'atteint le seuil : `PREPROC = "none"` est conservé et les résultats ci-dessus sont inchangés. CLAHE, recalculée à chaque frame, double les faux mouvements sur le fond (notebook `03b`) et fait perdre 3,7 points ; le gain du gaussien n'est pas régulier d'un pli à l'autre.
+
+---
+
+## Notions de traitement d'image appliquées
+
+Les notebooks `02b`, `03a` et `03b` présentent chaque notion dans sa propre section : définition, implémentation écrite dans le notebook, exemple de vérification sur de petites valeurs, comparaison avec la fonction OpenCV ou scikit-image équivalente, puis application aux vidéos KTH. Seules les variantes de prétraitement réellement utilisées par le pipeline sont dans `src/actiflow/preprocessing.py`.
+
+| Notion | Application dans ActiFlow |
+|---|---|
+| Chaîne d'acquisition (`02b`) | KTH : MPEG-4 (FMP4) 160×120, 25 images/s, compressé malgré le nom `_uncomp` ; webcam : capteur Bayer, 640×480 |
+| Taille mémoire et compression (`02b`) | frame KTH 18,8 Kio, webcam 900 Kio ; taux de compression réel 4,8 : 1 sur les 599 vidéos → passage en gris et réduction à 160×120 |
+| Conversion RGB → gris (`02b`) | R = G = B sur 99,5 % des pixels KTH : la conversion en gris de `data.preprocess` ne perd rien |
+| Capteur Bayer et dématriçage (`02b`) | fausses couleurs jusqu'à 105 niveaux sur les contours : écart de domaine entre la webcam et KTH |
+| Quantification (`02b`) | 4 bits : 33,7 dB, 2 bits : 18,1 dB → 8 bits nécessaires au flux optique |
+| Échantillonnage et théorème de Nyquist-Shannon (`02b`) | rythmes des gestes de 0,6 à 3,6 Hz < 6,25 Hz → `FRAME_STEP = 2` sûr, `FRAME_STEP = 4` replierait la marche |
+| Aliasing et filtrage passe-bas (`02b`) | moiré mesuré : `INTER_NEAREST` 90,2 vs `INTER_AREA` 11,9 → `INTER_AREA` pour réduire la webcam |
+| Modèle sténopé et projection perspective (`02b`) | hauteur apparente selon le scénario (zoom d2) ; normalisation de la vitesse (amélioration 1) et ses limites ; pas de calibration nécessaire |
+| Histogramme et histogramme cumulé (`03a`) | histogrammes par scénario : l'intérieur est plus sombre (126 contre 180), avec une dynamique comparable |
+| Égalisation d'histogramme (`03a`) | formule écrite à la main, comparée à `cv2.equalizeHist` (qui envoie le niveau le plus sombre sur 0) |
+| Étirement de dynamique (`03a`) | identique à `cv2.normalize` ; conserve la forme de l'histogramme |
+| Correction gamma (`03a`) | identique à `skimage.exposure.adjust_gamma` ; éclaircit les frames d'intérieur |
+| CLAHE (`03a`, `03b`, `06b`) | variante `clahe` du pipeline : contraste local, mais double les faux mouvements → −3,7 points en validation croisée, non retenue |
+| Interpolation : plus proche voisin, bilinéaire, bicubique (`03a`) | bilinéaire identique à `cv2.remap` ; choix de la méthode de redimensionnement |
+| Transformations géométriques en coordonnées homogènes (`03a`) | miroir de la webcam : flux exactement transformé (vx → −vx), modèle invariant à 89 % → `07_demo` ne retourne que l'image affichée |
+| Rééchantillonnage inverse (`03a`) | identique à `cv2.warpAffine` ; 75 % de trous en sens direct |
+| Bruit gaussien, impulsionnel et de Poisson (`03b`) | bruit réel de KTH σ ≈ 0,8 à 2,2 niveaux, compression douce, flou de mouvement non mesurable |
+| Filtre moyenneur (`03b`) | identique à `cv2.blur` ; étale les valeurs aberrantes |
+| Filtre médian (`03b`, `06b`) | identique à `cv2.medianBlur` ; meilleur contre le bruit impulsionnel ; variante `median3` : −3,1 points, non retenue |
+| Filtre gaussien (`03b`, `06b`) | identique à `cv2.filter2D` ; −38 % de faux mouvements ; variante `gaussian3` : +0,499 point, sous le seuil d'adoption |
+| Filtre bilatéral (`03b`) | meilleur contre le bruit gaussien, inefficace contre le bruit impulsionnel |
+| Gestion des bords (`03b`) | 4 conventions identiques à OpenCV ; `BORDER_REFLECT` pour la variante `gaussian3` |
+| MSE, PSNR et SSIM (`03b`) | identiques à scikit-image et `cv2.PSNR` ; évaluation des filtres de débruitage |
+| Filtre de Wiener (`03b`) | efficace avec la bonne PSF, néfaste avec une PSF fausse → pas de déconvolution dans le pipeline |
 
 ---
 
@@ -178,7 +236,7 @@ Toutes les configurations ont été choisies **par validation croisée uniquemen
 
 ## Technologies
 
-Python 3.12 · OpenCV · NumPy · pandas · scikit-learn · Matplotlib · Seaborn · joblib · Jupyter
+Python 3.12 · OpenCV · NumPy · pandas · scikit-learn · scikit-image · Matplotlib · Seaborn · joblib · Jupyter
 
 ## Références
 
