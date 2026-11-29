@@ -247,4 +247,4 @@ Python 3.12 · OpenCV · NumPy · pandas · scikit-learn · scikit-image · Matp
 
 ## Auteur
 
-**Mohamed Lemine Ould Cheikh El Moustaphe**, EMSI Rabat.
+**NASRI Hiba & SABIR Malak**, EMSI Rabat.
