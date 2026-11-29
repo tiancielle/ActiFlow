@@ -20,6 +20,14 @@ OUT_DIR     = PROJECT_DIR / "outputs"
 METADATA_CSV = DATA_DIR / "metadata.csv"
 
 
+def rel(path):
+    """Chemin relatif à la racine du projet, pour l'affichage (pas de chemin absolu dans les sorties)."""
+    try:
+        return os.path.relpath(path, PROJECT_DIR)
+    except ValueError:            # autre lecteur sous Windows
+        return str(path)
+
+
 def ensure_dirs():
     for d in (ZIP_DIR, RAW_DIR, FEAT_DIR, MODEL_DIR, OUT_DIR):
         d.mkdir(parents=True, exist_ok=True)

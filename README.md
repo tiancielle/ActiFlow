@@ -22,7 +22,7 @@ Sujet 22 : *Introduction to Human Action Recognition*.
 - Les confusions restantes sont **jogging ↔ running** et **handwaving ↔ boxing / handclapping**.
 - Pour comparaison, les méthodes classiques à base de descripteurs HOG/HOF locaux atteignent environ 92 % sur KTH, et l'article d'origine du dataset (Schüldt et al., 2004) environ 72 %.
 
-<!-- Copier outputs/confusion_matrix.png et outputs/ablation.png dans docs/images/ pour les afficher ici -->
+![Étude d'ablation](docs/images/ablation.png)
 ![Matrice de confusion](docs/images/confusion_matrix.png)
 
 ---
@@ -72,9 +72,9 @@ Le dataset **n'est pas inclus dans le dépôt** (≈ 1 Go). Il est téléchargé
 actiflow/
 ├── src/actiflow/                 code commun (importé par les notebooks)
 │   ├── config.py                 chemins et paramètres
-│   ├── data.py                   téléchargement, organisation, métadonnées
-│   ├── features.py               prétraitement, flux optique, descripteurs, clips
-│   └── recognizer.py             reconnaissance en flux continu + affichage
+│   ├── data.py                   téléchargement, organisation, métadonnées, lecture et prétraitement des vidéos
+│   ├── features.py               flux optique, descripteurs, clips, cache
+│   └── recognizer.py             modèles (RF / SVM), évaluation, reconnaissance en flux continu + affichage
 ├── notebooks/
 │   ├── 01_dataset.ipynb                  téléchargement et organisation → data/metadata.csv
 │   ├── 02_exploration.ipynb              statistiques et visualisation du dataset
@@ -134,7 +134,7 @@ Exécute les notebooks **dans l'ordre**. Chacun lit sur disque ce que le précé
 | `01_dataset` | téléchargement ≈ 1 Go | `data/raw/<action>/*.avi`, `data/metadata.csv` |
 | `02_exploration` | < 1 min | figures |
 | `03_pretraitement_features` | ≈ 2–15 min la 1ʳᵉ fois (cache ensuite) | `data/features/` |
-| `04_apprentissage` | ≈ 1–2 min | `models/action_model.joblib` |
+| `04_apprentissage` | ≈ 6–15 min (3 fenêtres comparées par CV) | `models/action_model.joblib` |
 | `05_evaluation` | < 1 min | `outputs/confusion_matrix.png` |
 | `06_ablation` | quelques minutes | `outputs/ablation.png` |
 | `07_demo` | — | `outputs/demo_*.mp4`, fenêtre webcam |
