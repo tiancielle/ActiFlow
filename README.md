@@ -82,7 +82,7 @@ actiflow/
 │   ├── 02b_acquisition_representation.ipynb   acquisition, compression, quantification, Nyquist, projection
 │   ├── 03_pretraitement_features.ipynb   phases 1 et 2 → cache des descripteurs
 │   ├── 03a_contraste_histogrammes.ipynb  histogrammes, égalisation, gamma, CLAHE, interpolation, géométrie
-│   ├── 03b_debruitage_filtrage.ipynb     bruit de KTH, filtres, MSE/PSNR/SSIM, Wiener
+│   ├── 03b_debruitage_filtrage.ipynb     bruit de KTH, filtres, MSE/PSNR/SSIM, Wiener, Sobel
 │   ├── 04_apprentissage.ipynb            phase 3 : Random Forest vs SVM → models/
 │   ├── 05_evaluation.ipynb               phase 4 : scores, matrices de confusion
 │   ├── 06_ablation.ipynb                 apport de chaque amélioration
@@ -100,7 +100,7 @@ actiflow/
 ├── setup_env.ps1                 création de l'environnement sous Windows
 └── start_live.bat                lance la démo temps réel (double-clic)
 ```
-
+.\start_live.bat 
 ---
 
 ## Installation (Windows)
@@ -256,6 +256,7 @@ Les notebooks `02b`, `03a` et `03b` présentent chaque notion dans sa propre sec
 | Gestion des bords (`03b`) | 4 conventions identiques à OpenCV ; `BORDER_REFLECT` pour la variante `gaussian3` |
 | MSE, PSNR et SSIM (`03b`) | identiques à scikit-image et `cv2.PSNR` ; évaluation des filtres de débruitage |
 | Filtre de Wiener (`03b`) | efficace avec la bonne PSF, néfaste avec une PSF fausse → pas de déconvolution dans le pipeline |
+| Gradient et filtre de Sobel (`03b`) | le HOF du pipeline est un HOG calculé sur le flux au lieu du gradient ; problème d'ouverture : le flux n'est mesurable que là où l'image est texturée (λ_min du tenseur de structure > 0) |
 
 ---
 
