@@ -93,7 +93,7 @@ function hsv(h6, s, v) {
 
 // ---------------------------------------------------------------- rendu
 let lastKind = null, uploadMsg = null, apiWarned = false;
-const API = 3;                                       // doit valoir API_VERSION de actiflow_live.py
+const API = 4;                                       // doit valoir API_VERSION de actiflow_live.py
 function render(s) {
   last = s;
   if (s.api !== API && !apiWarned) {
@@ -119,17 +119,23 @@ function render(s) {
   renderBox(s, a, color);
 
   // prédiction
-  $("act-en").textContent = ok ? s.action : (s.status === "no_motion" ? "no motion" : "warming up");
-  $("act-fr").textContent = ok ? a.fr : (s.status === "no_motion" ? "aucun mouvement" : `fenêtre ${s.window.length} / ${s.clip_len}`);
+  const unk = s.status === "unknown";
+  const why = s.reject === "ood" ? "hors de KTH" : "confiance faible";
+  $("act-en").textContent = ok ? s.action : unk ? "unknown" : (s.status === "no_motion" ? "no motion" : "warming up");
+  $("act-fr").textContent = ok ? a.fr : unk ? "geste non reconnu"
+    : (s.status === "no_motion" ? "aucun mouvement" : `fenêtre ${s.window.length} / ${s.clip_len}`);
   const st = $("status");
   st.className = "status " + (ok ? "ok" : "warn");
-  st.textContent = s.paused ? "⏸ pause" : ok ? "● reconnaissance" : s.status === "no_motion" ? "○ bougez devant la caméra" : "◌ remplissage de la fenêtre";
+  st.textContent = s.paused ? "⏸ pause" : ok ? "● reconnaissance"
+    : unk ? `? ${why} (${s.action} ${Math.round(s.confidence * 100)} %)`
+    : s.status === "no_motion" ? "○ bougez devant la caméra" : "◌ remplissage de la fenêtre";
   const conf = ok ? s.confidence : 0;
   $("conf").textContent = Math.round(conf * 100);
   $("ring-fg").style.strokeDashoffset = (314.16 * (1 - conf)).toFixed(1);
   $("ring-s0").setAttribute("stop-color", color);
   $("ring-s1").setAttribute("stop-color", a ? a.c2 : "#f7a8c8");
-  $("pred-meta").textContent = `${s.mode === "DEMO" ? "demo" : s.model.toLowerCase()} · lissage 8`;
+  $("pred-meta").textContent = s.mode === "DEMO" ? "demo · lissage 8"
+    : `${s.model_kind === "perso" ? "perso" : "réf. KTH"} · ${s.reject_cfg ? "rejet" : "sans rejet"}`;
   $("demo-banner").hidden = s.mode !== "DEMO";
 
   // probabilités
@@ -171,7 +177,8 @@ function render(s) {
   $("sb-lat").textContent = s.latency_ms.toFixed(1);
   $("sb-frames").textContent = s.frames.toLocaleString("fr-FR");
   const mode = $("sb-mode");
-  mode.textContent = s.mode + (s.paused ? " · PAUSE" : "");
+  mode.textContent = (s.mode === "MODEL" ? (s.model_kind === "perso" ? "MODÈLE PERSO" : "MODÈLE KTH") : s.mode)
+    + (s.recording_features ? " · REC FEATURES" : "") + (s.paused ? " · PAUSE" : "");
   mode.className = "sb mode" + (s.mode === "DEMO" ? " demo" : s.paused ? " paused" : "");
 }
 
@@ -184,7 +191,8 @@ function renderBox(s, a, color) {
     x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(1, x1 + pad); y1 = Math.min(1, y1 + pad);
     Object.assign(box.style, { left: x0 * 100 + "%", top: y0 * 100 + "%", width: (x1 - x0) * 100 + "%", height: (y1 - y0) * 100 + "%" });
     box.classList.toggle("top", y0 < .12);
-    $("box-tag").textContent = a ? `${s.action} · ${Math.round(s.confidence * 100)} %` : "mouvement";
+    $("box-tag").textContent = a ? `${s.action} · ${Math.round(s.confidence * 100)} %`
+      : s.status === "unknown" ? "geste non reconnu" : "mouvement";
     box.hidden = false;
   } else {
     box.hidden = true;
@@ -192,6 +200,7 @@ function renderBox(s, a, color) {
   if (uploadMsg) lbl.textContent = uploadMsg;
   else if (s.paused) lbl.textContent = "⏸ pause";
   else if (s.status === "ok" && box.hidden) lbl.textContent = `${s.action} · ${Math.round(s.confidence * 100)} %`;
+  else if (s.status === "unknown" && box.hidden) lbl.textContent = "? geste non reconnu";
   else if (s.status === "warming") lbl.textContent = `◌ warming ${s.window.length}/${s.clip_len}`;
   else if (s.status === "no_motion") lbl.textContent = "○ aucun mouvement";
   else lbl.textContent = "";

@@ -10,19 +10,22 @@ Le script :
    apprentissage et en évaluation) ;
 4. entraîne le nouveau modèle sur KTH (train + val) + tous les exemples, avec les mêmes hyperparamètres, et
    vérifie qu'il ne dégrade pas KTH : précision sur les 9 personnes de test, par vidéo ;
-5. remplace ``models/action_model.joblib`` seulement si les exemples sont mieux reconnus et que KTH ne perd pas plus
-   de ``--max-drop`` point. Le modèle d'origine est sauvegardé une fois dans ``models/action_model_kth.joblib``.
+5. écrit ``models/action_model_perso.joblib`` seulement si les exemples sont mieux reconnus et que KTH ne perd pas
+   plus de ``--max-drop`` point.
+
+Le modèle de référence ``models/action_model.joblib`` (notebook 04) n'est **jamais** modifié : il sert toujours de
+base et de point de comparaison. La démo charge la référence par défaut et indique quel modèle est utilisé.
 
 Usage :
-    .venv\\Scripts\\python app\\retrain.py              évalue et remplace si c'est mieux
-    .venv\\Scripts\\python app\\retrain.py --dry-run    évalue sans rien remplacer
-    .venv\\Scripts\\python app\\retrain.py --restore    remet le modèle KTH d'origine
+    .venv\\Scripts\\python app\\retrain.py              évalue et écrit le modèle perso si c'est mieux
+    .venv\\Scripts\\python app\\retrain.py --dry-run    évalue sans rien écrire
+    .venv\\Scripts\\python app\\retrain.py --restore    supprime le modèle perso (retour à la référence)
 
-Code de sortie : 0 modèle remplacé (ou restauré), 2 modèle conservé, 1 erreur.
+Code de sortie : 0 modèle perso écrit (ou supprimé), 2 rien d'écrit, 1 erreur.
 """
 import argparse
 import json
-import shutil
+
 import sys
 import time
 from pathlib import Path
@@ -32,11 +35,10 @@ from sklearn.base import clone
 from sklearn.model_selection import GroupKFold
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from adapter import C, recognizer                     # noqa: E402
-from actiflow import data, features                   # noqa: E402
+from adapter import PERSO_PATH, REFERENCE_PATH, C, recognizer   # noqa: E402
+from actiflow import data, features                             # noqa: E402
 
 CUSTOM_DIR = C.DATA_DIR / "custom"
-BACKUP = C.MODEL_DIR / "action_model_kth.joblib"
 REPORT = C.OUT_DIR / "retrain_report.json"
 
 
@@ -83,17 +85,17 @@ def main():
             pass
 
     if args.restore:
-        if not BACKUP.exists():
-            say("aucune sauvegarde du modèle KTH : rien à restaurer")
+        if not PERSO_PATH.exists():
+            say("aucun modèle perso : la démo utilise déjà le modèle de référence")
             return 2
-        shutil.copy2(BACKUP, recognizer.MODEL_PATH)
-        say(f"modèle KTH d'origine restauré ({C.rel(recognizer.MODEL_PATH)})")
+        PERSO_PATH.unlink()
+        say(f"modèle perso supprimé ({C.rel(PERSO_PATH)}) : la démo utilisera le modèle de référence")
         return 0
 
     t0 = time.time()
-    current = recognizer.load_model()                   # réapplique aussi les paramètres d'apprentissage
-    # le modèle KTH d'origine sert toujours de base et de référence (pas le modèle déjà réentraîné)
-    ref_bundle = recognizer.load_model(BACKUP) if BACKUP.exists() else current
+    # le modèle de référence (lecture seule) sert de base et de point de comparaison ;
+    # load_model réapplique aussi ses paramètres d'apprentissage (CLIP_LEN, ...)
+    ref_bundle = recognizer.load_model(REFERENCE_PATH)
     base = ref_bundle["model"]
 
     videos = custom_videos()
@@ -149,13 +151,10 @@ def main():
               f"KTH test perd {drop:.1f} points par vidéo (max {args.max_drop})")
     replace = (ok or args.force) and not args.dry_run
     if replace:
-        if not BACKUP.exists():
-            shutil.copy2(recognizer.MODEL_PATH, BACKUP)
-            say(f"modèle KTH d'origine sauvegardé dans {C.rel(BACKUP)}")
-        recognizer.save_model(final, f"{ref_bundle['name']} + exemples perso")
-        say(f"modèle remplacé ({reason})")
+        recognizer.save_model(final, f"{ref_bundle['name']} + exemples perso", path=PERSO_PATH)
+        say(f"modèle perso écrit dans {C.rel(PERSO_PATH)} ({reason}) ; la référence est inchangée")
     else:
-        say(f"modèle conservé ({'simulation --dry-run' if args.dry_run and ok else reason})")
+        say(f"aucun modèle perso écrit ({'simulation --dry-run' if args.dry_run and ok else reason})")
 
     C.ensure_dirs()
     REPORT.write_text(json.dumps(dict(

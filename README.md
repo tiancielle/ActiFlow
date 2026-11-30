@@ -87,7 +87,8 @@ actiflow/
 │   ├── 05_evaluation.ipynb               phase 4 : scores, matrices de confusion
 │   ├── 06_ablation.ipynb                 apport de chaque amélioration
 │   ├── 06b_ablation_pretraitement.ipynb  prétraitement CLAHE / gaussien / médian, choisi par CV
-│   └── 07_demo.ipynb                     vidéo annotée + démo webcam
+│   ├── 07_demo.ipynb                     vidéo annotée + démo webcam
+│   └── 08_diagnostic.ipynb               intégrité, overfitting, calibration, écart de domaine, rejet
 ├── app/                          démo temps réel ActiFlow Live (Flask + interface web, voir README_LIVE.md)
 ├── archive/                      notebook unique d'origine et version baseline
 ├── docs/images/                  figures du README
@@ -149,6 +150,7 @@ Exécute les notebooks **dans l'ordre**. Chacun lit sur disque ce que le précé
 | `06_ablation` | quelques minutes | `outputs/ablation.png` |
 | `06b_ablation_pretraitement` | ≈ 30 min la 1ʳᵉ fois (flux recalculé pour 4 variantes) | `data/features/frame_descriptors_<variante>.npz`, `outputs/ablation_pretraitement.*` |
 | `07_demo` | — | `outputs/demo_*.mp4`, fenêtre webcam |
+| `08_diagnostic` | ≈ 5–10 min | `models/ood_detector.joblib` (seuils de rejet de la démo), `outputs/diagnostic_*.png` |
 
 `03a` utilise le modèle entraîné : à la toute première exécution, lance-le après `04`.
 
@@ -183,7 +185,11 @@ Le modèle est appelé exactement comme dans `07_demo` (`app/adapter.py`). `app/
 de test que les probabilités sont identiques frame par frame.
 
 La barre **« ❯ apprendre »** permet d'enregistrer tes propres exemples depuis la webcam, puis de réentraîner le modèle
-(`app/retrain.py`). Le nouveau modèle n'est adopté que s'il reconnaît mieux tes exemples sans dégrader KTH.
+(`app/retrain.py`). Le modèle réentraîné est écrit à part (`models/action_model_perso.joblib`) et n'est adopté que
+s'il reconnaît mieux tes exemples sans dégrader KTH ; le modèle de référence n'est jamais modifié.
+
+Avec les seuils du notebook `08`, la démo affiche **« geste non reconnu »** quand la confiance est trop faible ou
+que le geste sort de la distribution de KTH, au lieu de forcer l'une des 6 actions.
 
 Détails dans [README_LIVE.md](README_LIVE.md).
 

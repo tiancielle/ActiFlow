@@ -62,7 +62,7 @@ def main():
         assert row.split == "test", vid
         path = C.RAW_DIR / row.action / f"{vid}.avi"
 
-        ad = ActionAdapter()
+        ad = ActionAdapter(reject=False)                # parité du modèle seul (le rejet est testé dans 08)
         assert ad.mode == "MODEL", ad.error
         ref = recognizer.OnlineRecognizer(ad.model, smooth=SMOOTH)     # boucle de 07_demo
         P, same_label, n = [], True, 0

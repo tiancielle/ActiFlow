@@ -15,6 +15,8 @@ Prérequis : l'environnement `.venv` (`setup_env.ps1`) et le modèle `models/act
 .venv\Scripts\python app\actiflow_live.py --cam 1              # autre webcam
 .venv\Scripts\python app\actiflow_live.py --video data\raw\boxing\person02_boxing_d1_uncomp.avi   # vidéo en boucle
 .venv\Scripts\python app\actiflow_live.py --no-browser         # sans ouvrir le navigateur
+.venv\Scripts\python app\actiflow_live.py --model perso        # modèle réentraîné avec tes exemples
+.venv\Scripts\python app\actiflow_live.py --record-features    # enregistre les descripteurs (notebook 08)
 ```
 
 Les options sont aussi acceptées par `start_live.bat` (par exemple `start_live.bat --cam 1`). Ctrl+C pour quitter.
@@ -32,6 +34,23 @@ exceptions avec leur trace. Les erreurs s'affichent aussi dans la console `~/act
 Après une mise à jour du code, **relance le serveur** (Ctrl+C puis `start_live.bat`) : rafraîchir la page ne suffit
 pas. Si le serveur n'est pas à jour, l'interface le signale dans sa console.
 
+**Modèle chargé** : par défaut, le modèle de référence `models/action_model.joblib` (notebook `04`), affiché
+`MODÈLE KTH` dans la barre d'état. Avec `--model perso`, ou après un réentraînement adopté, le modèle
+`models/action_model_perso.joblib` est chargé et affiché `MODÈLE PERSO`. La référence n'est jamais modifiée.
+
+**« Geste non reconnu »** : si `models/ood_detector.joblib` existe (produit par `notebooks/08_diagnostic`), la démo
+refuse de répondre quand la confiance est sous le seuil choisi en validation, ou quand le clip est hors de la
+distribution de KTH (distance de Mahalanobis). Le modèle a appris 6 actions seulement : sans ce rejet, n'importe
+quel geste, par exemple lever la main, était forcément classé dans l'une d'elles.
+
+**Cadence** : le modèle a appris sur un flux toutes les 80 ms (25 img/s, une image sur 2). Pour la webcam et les
+vidéos qui ne sont pas à 25 img/s, les images sont choisies **par horodatage** pour viser 12,5 images/s
+effectives. L'indicateur « modèle » de la barre d'état affiche les flux calculés par seconde : environ 12,5.
+
+**`--record-features`** : enregistre les descripteurs de tous les clips classés pendant la session dans
+`outputs/webcam_session_<date>.npz` (ou `video_session_…` pour une vidéo), toutes les 30 s et en quittant. Les
+prédictions ne changent pas. Le notebook `08_diagnostic` compare ces clips à ceux de KTH.
+
 Si le modèle ne se charge pas, l'application démarre quand même en **mode DEMO** : les prédictions sont simulées,
 c'est clairement indiqué, mais le flux optique et les mesures de mouvement restent réels.
 
@@ -42,18 +61,19 @@ la tête**, en grands arcs. Pour qu'il reconnaisse tes gestes à toi, comme un c
 « ❯ apprendre » sous la caméra permet de lui en montrer :
 
 1. Choisis l'action dans la liste, puis clique sur **● rec 5 s**. Après un compte à rebours de 3 s, 5 s sont
-   enregistrées, à 25 img/s et sans miroir, c'est-à-dire exactement ce que voit le modèle. **↶** supprime le dernier
+   enregistrées sans miroir, avec exactement les images que voit le modèle. **↶** supprime le dernier
    exemple.
 2. Enregistre **5 à 10 exemples par action** à corriger, en variant un peu la position et la vitesse.
 3. Clique sur **⟳ réentraîner**, ou lance `.venv\Scripts\python app\retrain.py`. Le script :
    - entraîne un modèle sur KTH plus tes exemples, avec les mêmes hyperparamètres ;
    - évalue tes exemples par validation croisée groupée par vidéo, et les 9 personnes de test de KTH ;
-   - **ne remplace le modèle que si** tes exemples sont mieux reconnus et que KTH ne perd pas plus de 2 points.
-     Le nouveau modèle est alors rechargé sans redémarrer.
+   - **n'écrit `models/action_model_perso.joblib` que si** tes exemples sont mieux reconnus et que KTH ne perd pas
+     plus de 2 points. La démo charge alors ce modèle perso sans redémarrer. Le modèle de référence
+     `models/action_model.joblib` n'est jamais modifié.
 
 Le détail des scores apparaît dans la console et dans `outputs/retrain_report.json`. Les exemples sont dans
-`data/custom/<action>/`. Le modèle KTH d'origine est sauvegardé dans `models/action_model_kth.joblib` ; pour le
-remettre : `.venv\Scripts\python app\retrain.py --restore`.
+`data/custom/<action>/`. Pour revenir à la référence : relance la démo sans `--model perso`, ou supprime le modèle
+perso avec `.venv\Scripts\python app\retrain.py --restore`.
 
 ## Raccourcis
 
@@ -85,7 +105,8 @@ start_live.bat          lanceur Windows
   `ActionAdapter.step(frame)`, encode l'image et le flux optique en JPEG, et met à jour l'état partagé.
 - **Adaptateur** (`adapter.py`) : `recognizer.load_model()` puis `recognizer.OnlineRecognizer(model, smooth=8)`,
   comme la cellule webcam de `07_demo`. Il ne réimplémente rien. Il renvoie les probabilités des 6 classes, l'action,
-  la confiance, le remplissage de la fenêtre et le statut (`warming`, `no_motion` ou `ok`). La boîte englobante, la
+  la confiance, le remplissage de la fenêtre et le statut (`warming`, `no_motion`, `ok` ou `unknown` en cas de
+  rejet). La boîte englobante, la
   part de pixels en mouvement et vx/vy viennent du descripteur que le modèle vient de recevoir. Seuls le flux coloré
   et le HOF du radar (8 directions centrées sur E, SE, S…) sont calculés en plus pour l'affichage.
 - **Miroir** : le modèle reçoit toujours la frame **non retournée** ; le miroir est appliqué par le navigateur
@@ -111,4 +132,5 @@ start_live.bat          lanceur Windows
 
 Sur 3 vidéos de test, le test compare l'adaptateur, frame par frame, à la boucle de `07_demo` (action et confiance)
 et à un calcul hors ligne indépendant (`read_video` → `video_descriptors` → `clip_features` → `predict_proba`).
-Résultat : probabilités identiques bit à bit (écart max 0,0), action et confiance identiques.
+Résultat : probabilités identiques bit à bit (écart max 0,0), action et confiance identiques. Le test désactive le
+rejet (`ActionAdapter(reject=False)`), qui est évalué dans le notebook `08`.

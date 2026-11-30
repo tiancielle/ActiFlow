@@ -143,7 +143,8 @@ body {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .3s; margin-top: 4px; }
 .act-fr { font-size: min(4.6cqw, 9cqh); color: var(--cream); opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .status { margin-top: 10px; display: inline-block; padding: 3px 10px; border-radius: 8px; font-size: 11px;
-  background: rgba(255, 255, 255, .07); color: var(--muted); white-space: nowrap; }
+  background: rgba(255, 255, 255, .07); color: var(--muted); max-width: 100%; white-space: normal;
+  }
 .status.ok { background: rgba(168, 230, 207, .14); color: var(--mint); }
 .status.warn { background: rgba(255, 233, 168, .12); color: var(--butter); }
 .demo-banner { position: absolute; left: 16px; right: 16px; bottom: 10px; padding: 5px 10px; border-radius: 9px;

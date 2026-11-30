@@ -37,14 +37,14 @@ from werkzeug.utils import secure_filename
 
 APP_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR))
-from adapter import DIRECTIONS, ActionAdapter, C, flow_image    # noqa: E402
+from adapter import DIRECTIONS, PERSO_PATH, REFERENCE_PATH, ActionAdapter, C, flow_image   # noqa: E402
 
 HOST, PORT = "127.0.0.1", 8765
 SSE_HZ = 15
 CUSTOM_DIR = C.DATA_DIR / "custom"                          # exemples perso : data/custom/<action>/*.avi
 REC_SECONDS, REC_COUNTDOWN = 5, 3                           # durée d'un exemple et compte à rebours (s)
 STABLE_S = 1.0                                             # durée minimale d'une action pour être journalisée
-API_VERSION = 3                                            # comparée par app.js : détecte un serveur pas relancé
+API_VERSION = 4                                            # comparée par app.js : détecte un serveur pas relancé
 LOG_FILE = C.OUT_DIR / "logs" / "actiflow_live.log"         # journal sur disque (non versionné)
 UPLOAD_DIR = C.OUT_DIR / "uploads"                         # vidéos importées depuis l'interface (non versionné)
 VIDEO_EXT = {".avi", ".mp4", ".mov", ".mkv", ".webm", ".m4v", ".mpg", ".mpeg", ".wmv"}
@@ -52,7 +52,9 @@ SCORES = dict(cv=0.872, test_video=0.889, test_clip=0.814)   # notebooks 04 et 0
 
 
 file_log = logging.getLogger("actiflow_live")
-MODEL_FPS = 25                                              # cadence des vidéos KTH d'apprentissage
+KTH_FPS = 25                                                # cadence des vidéos KTH d'apprentissage
+FLOW_HZ = KTH_FPS / C.FRAME_STEP                            # 12,5 flux/s : un flux toutes les 80 ms, comme en apprentissage
+SESSION_SAVE_S = 30                                         # --record-features : sauvegarde toutes les 30 s
 
 
 def rate(times):
@@ -79,7 +81,7 @@ def setup_file_log():
 class Live:
     """Source vidéo + modèle + état partagé entre le thread de capture et les requêtes HTTP."""
 
-    def __init__(self, cam=0, video=None):
+    def __init__(self, cam=0, video=None, model="ref", record_features=False):
         self.cam, self.video = cam, (Path(video) if video else None)
         self.kind = "video" if self.video else "camera"
         self.source_name = self.video.name if self.video else f"webcam {cam}"
@@ -95,18 +97,31 @@ class Live:
         self.result = None
         self._switch = None                              # changement de source demandé par l'interface
         self._pending = None                             # changement d'action en attente de confirmation (journal)
-        self.t_fed, self._acc, self._fps_checked = deque(maxlen=30), 0.0, False
+        self.t_fed, self._fps_checked = deque(maxlen=30), False      # t_fed : instants des flux calculés
+        self._next_t, self._media_i = None, 0           # sélection par horodatage (12,5 img/s effectives)
+        self.record_features, self.sess = record_features, None
         self.rec = None                                  # enregistrement d'un exemple en cours
         self.last_recorded = None
-        self.retraining, self._reload_req = False, False
-        self.load_adapter()
+        self.retraining, self._reload_req = False, None
+        if model == "perso" and not PERSO_PATH.exists():
+            self.log("warn", f"--model perso : {C.rel(PERSO_PATH)} introuvable, modèle de référence utilisé")
+            model = "ref"
+        self.load_adapter(PERSO_PATH if model == "perso" else REFERENCE_PATH)
+        if record_features:
+            self.log("info", "--record-features : les descripteurs des clips seront enregistrés dans outputs/")
 
-    def load_adapter(self):
+    def load_adapter(self, path=REFERENCE_PATH):
         self.log("info", "chargement du modèle…")
-        self.adapter = ActionAdapter()
+        self.adapter = ActionAdapter(path)
         if self.adapter.mode == "MODEL":
-            self.log("ok", f"modèle chargé : {self.adapter.model_name} (CLIP_LEN = {C.CLIP_LEN}, "
-                           f"lissage = {self.adapter.smooth})")
+            self.log("ok", f"modèle chargé : {self.adapter.model_kind} « {self.adapter.model_name} » "
+                           f"({C.rel(self.adapter.model_path)}, CLIP_LEN = {C.CLIP_LEN}, lissage = {self.adapter.smooth})")
+            d = self.adapter.detector
+            if d is not None:
+                self.log("info", f"rejet actif : confiance < {d.conf_thr:.2f} ou distance de Mahalanobis > "
+                                 f"{d.dist_thr:.1f} → « geste non reconnu »")
+            else:
+                self.log("warn", "rejet inactif : models/ood_detector.joblib absent (exécute notebooks/08_diagnostic)")
         else:
             self.log("error", f"modèle indisponible ({self.adapter.error})")
             self.log("warn", "mode DEMO : prédictions simulées, le flux optique reste réel")
@@ -129,8 +144,10 @@ class Live:
         self.log("info", f"enregistrement d'un exemple « {action} » dans {countdown} s : mets-toi en position")
         return None
 
-    def _record_frame(self, frame):
-        # appelé avec chaque image transmise au modèle (donc à 25 img/s), non retournée
+    def _record_frame(self, frame, copies=1):
+        # appelé avec chaque image transmise au modèle, non retournée. En sélection par horodatage (12,5 img/s),
+        # chaque image est écrite FRAME_STEP fois : relu par data.read_video (1 image sur 2), l'exemple redonne
+        # exactement les images vues par le modèle.
         rec = self.rec
         if rec is None:
             return
@@ -143,11 +160,12 @@ class Live:
             d.mkdir(parents=True, exist_ok=True)
             rec["path"] = d / f"custom_{time.strftime('%Y%m%d_%H%M%S')}.avi"
             h, w = frame.shape[:2]
-            rec["writer"] = cv2.VideoWriter(str(rec["path"]), cv2.VideoWriter_fourcc(*"MJPG"), MODEL_FPS, (w, h))
+            rec["writer"] = cv2.VideoWriter(str(rec["path"]), cv2.VideoWriter_fourcc(*"MJPG"), KTH_FPS, (w, h))
             self.log("info", f"● enregistrement en cours ({rec['seconds']} s)…")
         if now < rec["t_end"]:
-            rec["writer"].write(frame)
-            rec["n"] += 1
+            for _ in range(copies):
+                rec["writer"].write(frame)
+                rec["n"] += 1
             return
         self._finish_record()
 
@@ -200,8 +218,8 @@ class Live:
                     self.log("info", "retrain │ " + line.rstrip())
             rc = p.wait()
             if rc == 0:
-                self.log("ok", "réentraînement terminé : nouveau modèle adopté, rechargement…")
-                self._reload_req = True
+                self.log("ok", "réentraînement terminé : modèle perso écrit, chargement (la référence est inchangée)…")
+                self._reload_req = PERSO_PATH
             elif rc == 2:
                 self.log("warn", "réentraînement terminé : l'ancien modèle est conservé (voir les scores ci-dessus)")
             else:
@@ -268,7 +286,8 @@ class Live:
         self.adapter.reset()
         self.last_key = None
         self.t_read.clear(); self.t_fed.clear()
-        self._acc, self._fps_checked = 0.0, False
+        self._fps_checked, self._next_t, self._media_i = False, None, 0
+        self.save_session(final=True)
         with self.cond:                                  # plus d'image de l'ancienne source
             self.jpeg = {k: (fid + 1, None) for k, (fid, _) in self.jpeg.items()}
             self.result = None
@@ -281,9 +300,9 @@ class Live:
             if self._switch is not None:
                 self._apply_switch()
                 fail_logged = False
-            if self._reload_req:                         # nouveau modèle après réentraînement
-                self._reload_req = False
-                self.load_adapter()
+            if self._reload_req is not None:             # modèle perso après réentraînement
+                path, self._reload_req = self._reload_req, None
+                self.load_adapter(path)
                 self.last_key = None
             if self.cap is None:
                 if self.open_source():
@@ -316,6 +335,7 @@ class Live:
             if not ok:
                 if self.video:
                     self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    self._next_t, self._media_i = None, 0
                     self.adapter.reset()
                     self.last_key = None
                     self.log("info", "fin de la vidéo : lecture en boucle")
@@ -325,14 +345,30 @@ class Live:
                     self.source_ok = False
                 continue
 
+            now = time.perf_counter()
             self.frames += 1
-            self.t_read.append(time.perf_counter())
+            self.t_read.append(now)
+            t_media = self._media_i / self.fps_video if self.video else now
+            self._media_i += 1
+            if self.record_features:
+                self.session_read(t_media)
             self.check_source_fps()
-            if self.feed_model():
-                self._record_frame(frame)                # exemple perso : mêmes images que le modèle (25 img/s)
+            if not self.timed():
+                # vidéo à 25 img/s (KTH) : chemin identique à 07_demo, une image sur deux traitée par le modèle
+                self._record_frame(frame, copies=1)
                 r = self.adapter.step(frame)             # le modèle reçoit la frame NON retournée
-                self.t_fed.append(time.perf_counter())
+            elif self.select(t_media):
+                # webcam ou vidéo à une autre cadence : une image toutes les 80 ms, choisie par horodatage
+                self._record_frame(frame, copies=C.FRAME_STEP)   # exemple enregistré « à 25 img/s »
+                r = self.adapter.step_timed(frame)
+            else:
+                r = None
+            if r is not None:
+                if r["processed"]:
+                    self.t_fed.append(now)
                 self.latency.append(r["latency_ms"])
+                if self.record_features:
+                    self.session_add(r, t_media)
                 self.publish(frame, r)
                 self.log_changes(r)
             else:
@@ -342,36 +378,93 @@ class Live:
                 dt = 1 / self.fps_video - (time.perf_counter() - t0)
                 if dt > 0:
                     time.sleep(dt)
+        self.save_session(final=True)
         self.close_source()
 
-    # --- cadence : le modèle a appris sur des vidéos à 25 img/s (FRAME_STEP = 2 → un flux toutes les 80 ms) ---
+    # --- cadence : le modèle a appris sur KTH à 25 img/s avec FRAME_STEP = 2, soit un flux toutes les 80 ms ---
     def source_fps(self):
         if self.video:
             return self.fps_video
         return rate(self.t_read)                         # webcam : cadence mesurée (la valeur annoncée est peu fiable)
 
-    def feed_model(self):
-        # Rééchantillonnage à MODEL_FPS : une source à 30 img/s transmet 5 images sur 6 au modèle.
-        # À 25 img/s ou moins, toutes les images sont transmises (cas des vidéos KTH : rien ne change).
-        fps = self.source_fps()
-        if fps <= MODEL_FPS * 1.04:
-            return True
-        self._acc += MODEL_FPS / fps
-        if self._acc >= 1:
-            self._acc -= 1
-            return True
-        return False
+    def timed(self):
+        # Seules les vidéos à 25 img/s (KTH) gardent le sous-échantillonnage « 1 image sur 2 » de 07_demo.
+        # Pour tout le reste (webcam, vidéos à 30 img/s...), on vise 12,5 images/s effectives par horodatage.
+        return not (self.video and abs(self.fps_video - KTH_FPS) < 0.5)
+
+    def select(self, t):
+        """Garde l'image la plus proche de chaque instant cible espacé de 80 ms (12,5 img/s effectives)."""
+        fps = self.source_fps() or 30.0
+        half = 0.5 / fps
+        if self._next_t is None:
+            self._next_t = t
+        if t < self._next_t - half:
+            return False
+        self._next_t += 1 / FLOW_HZ
+        if t - self._next_t > 1 / FLOW_HZ:              # retard (pause, image perdue) : on se recale
+            self._next_t = t + 1 / FLOW_HZ
+        return True
 
     def check_source_fps(self):
         if self._fps_checked or len(self.t_read) < self.t_read.maxlen:
             return
         self._fps_checked = True
         fps = self.source_fps()
-        if fps < MODEL_FPS * 0.8:
-            self.log("warn", f"la source ne fournit que {fps:.0f} img/s (le modèle attend {MODEL_FPS}) : les mouvements "
-                             "paraîtront plus rapides. Éclaire davantage la scène (les webcams ralentissent dans le noir).")
-        elif fps > MODEL_FPS * 1.04:
-            self.log("info", f"source à {fps:.0f} img/s : rééchantillonnée à {MODEL_FPS} img/s pour le modèle")
+        if not self.timed():
+            self.log("info", f"source à {fps:.0f} img/s : une image sur {C.FRAME_STEP}, comme en apprentissage")
+        elif fps < FLOW_HZ * 1.04:
+            self.log("warn", f"la source ne fournit que {fps:.1f} img/s : moins que les {FLOW_HZ:g} img/s effectives "
+                             "du modèle. Les mouvements paraîtront plus rapides. Éclaire davantage la scène "
+                             "(les webcams ralentissent dans le noir).")
+        else:
+            self.log("info", f"source à {fps:.1f} img/s : sélection par horodatage à {FLOW_HZ:g} img/s effectives "
+                             "(un flux toutes les 80 ms, comme en apprentissage)")
+
+    # --- --record-features : descripteurs de la session, pour le notebook 08 ----------------
+    def _new_session(self):
+        self.sess = dict(start=time.strftime("%Y%m%d_%H%M%S"), kind=self.kind, source=self.source_name,
+                         read_t=[], flow_t=[], D=[], V=[], CX=[], clip_t=[], clip_X=[], clip_p=[], clip_pred=[],
+                         clip_status=[], clip_dist=[], saved=time.time())
+
+    def session_read(self, t):
+        if self.sess is None:
+            self._new_session()
+        self.sess["read_t"].append(t)
+
+    def session_add(self, r, t):
+        s = self.sess
+        if r["desc"] is not None:
+            d, v, cx = r["desc"]
+            s["flow_t"].append(t); s["D"].append(d); s["V"].append(v); s["CX"].append(cx)
+        if r["clip_x"] is not None:
+            raw = np.asarray(self.adapter.rec.probas[-1])[self.adapter.order]   # prédiction non lissée du clip
+            s["clip_t"].append(t); s["clip_X"].append(r["clip_x"]); s["clip_p"].append(raw)
+            s["clip_pred"].append(C.CLASSES[int(np.argmax(raw))]); s["clip_status"].append(r["status"])
+            s["clip_dist"].append(np.nan if r["ood_distance"] is None else r["ood_distance"])
+        if time.time() - s["saved"] > SESSION_SAVE_S:
+            self.save_session()
+
+    def save_session(self, final=False):
+        s = self.sess
+        if s is None or not self.record_features:
+            return
+        s["saved"] = time.time()
+        if s["clip_X"]:
+            prefix = "webcam" if s["kind"] == "camera" else "video"
+            path = C.OUT_DIR / f"{prefix}_session_{s['start']}.npz"
+            C.ensure_dirs()
+            nf = len(C.CLASSES)
+            np.savez(path, kind=s["kind"], source=s["source"], model=self.adapter.model_kind,
+                     classes=np.array(C.CLASSES), fps_declared=self.fps_video, timed=self.timed(),
+                     read_t=np.array(s["read_t"]), flow_t=np.array(s["flow_t"]),
+                     D=np.array(s["D"], np.float32), V=np.array(s["V"]), CX=np.array(s["CX"], np.float32),
+                     clip_t=np.array(s["clip_t"]), clip_X=np.array(s["clip_X"], np.float32),
+                     clip_p=np.array(s["clip_p"]).reshape(-1, nf), clip_pred=np.array(s["clip_pred"]),
+                     clip_status=np.array(s["clip_status"]), clip_dist=np.array(s["clip_dist"]))
+            if final:
+                self.log("ok", f"session enregistrée : {C.rel(path)} ({len(s['clip_X'])} clips)")
+        if final:
+            self.sess = None
 
     def publish(self, frame, r):
         ok, jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -414,6 +507,11 @@ class Live:
             self.log("info", f"fenêtre temporelle : remplissage ({C.CLIP_LEN} flux)")
         elif r["status"] == "no_motion":
             self.log("warn", "aucun mouvement détecté")
+        elif r["status"] == "unknown":
+            why = "confiance trop faible" if r["reject"] == "confidence" else "hors de la distribution de KTH"
+            fr = C.CLASSES_FR.get(r["action"], r["action"])
+            self.log("warn", f"geste non reconnu ({why} ; le modèle aurait dit {r['action']} ({fr}) "
+                             f"· {r['confidence']:.0%})")
         else:
             fr = C.CLASSES_FR.get(r["action"], r["action"])
             self.log("action", f"action : {r['action']} ({fr}) · {r['confidence']:.0%}")
@@ -428,6 +526,7 @@ class Live:
         with self.lock:
             r = dict(self.result) if self.result else None
         fps, fps_model = rate(self.t_read), rate(self.t_fed)
+        det = self.adapter.detector
         if r is None:
             r = dict(probabilities={c: 0.0 for c in C.CLASSES}, action=None, confidence=0.0, fill=0.0,
                      window=[], status="warming", processed=False, motion=None, energy=[], latency_ms=0.0)
@@ -438,8 +537,11 @@ class Live:
         return dict(
             record=self.record_state(), custom=self.custom_counts(), retraining=self.retraining,
             api=API_VERSION, mode=self.adapter.mode, model=self.adapter.model_name, model_error=self.adapter.error,
+            model_kind=self.adapter.model_kind, reject=r.get("reject"), ood_distance=r.get("ood_distance"),
+            reject_cfg=dict(conf=det.conf_thr, dist=det.dist_thr) if det else None,
+            recording_features=self.record_features,
             source=dict(kind=self.kind, name=self.source_name, ok=self.source_ok, cam=self.cam),
-            paused=self.paused, fps=round(fps, 1), fps_model=round(fps_model, 1), model_fps_target=MODEL_FPS,
+            paused=self.paused, fps=round(fps, 1), fps_model=round(fps_model, 1), model_fps_target=FLOW_HZ,
             latency_ms=round(float(np.mean(self.latency)) if self.latency else 0.0, 1),
             frames=self.frames, clip_len=C.CLIP_LEN, classes=C.CLASSES, classes_fr=C.CLASSES_FR,
             directions=DIRECTIONS, dominant=dominant, scores=SCORES, uptime=round(time.time() - self.started, 1),
@@ -604,6 +706,10 @@ def main():
     ap = argparse.ArgumentParser(description="ActiFlow Live : reconnaissance d'actions en temps réel")
     ap.add_argument("--cam", type=int, default=0, help="index de la webcam (défaut : 0)")
     ap.add_argument("--video", help="vidéo lue en boucle à la place de la webcam")
+    ap.add_argument("--model", choices=["ref", "perso"], default="ref",
+                    help="ref : modèle de référence (notebook 04, défaut) ; perso : modèle réentraîné (app/retrain.py)")
+    ap.add_argument("--record-features", action="store_true",
+                    help="enregistre les descripteurs des clips dans outputs/webcam_session_*.npz (notebook 08)")
     ap.add_argument("--no-browser", action="store_true", help="ne pas ouvrir le navigateur")
     ap.add_argument("--port", type=int, default=PORT, help=f"port HTTP (défaut : {PORT})")
     args = ap.parse_args()
@@ -616,7 +722,7 @@ def main():
     if args.video and not Path(args.video).exists():
         sys.exit(f"vidéo introuvable : {args.video}")
     setup_file_log()
-    live = Live(cam=args.cam, video=args.video)
+    live = Live(cam=args.cam, video=args.video, model=args.model, record_features=args.record_features)
     live.log("info", f"journal enregistré dans {C.rel(LOG_FILE)}")
     threading.excepthook = lambda a: live.log(          # une exception du thread de capture ne passe plus inaperçue
         "error", f"thread {a.thread.name} arrêté : {a.exc_type.__name__}: {a.exc_value}") or file_log.error(
